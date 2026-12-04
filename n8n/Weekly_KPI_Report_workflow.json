@@ -1,0 +1,311 @@
+{
+  "name": "Weekly Logistics KPI Report",
+  "id": "KPIweeklyReport01",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "weeks",
+              "triggerAtDay": [
+                1
+              ],
+              "triggerAtHour": 8
+            }
+          ]
+        }
+      },
+      "id": "4f4e3586-970a-45fd-9e66-bcebb51aee76",
+      "name": "Every Monday 08:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        -120
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "28fe6e9d-fc95-4cef-b3e5-94b40936bf99",
+      "name": "Run now (demo)",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "f98c2b38-2003-4aff-b709-7ae3c4b28582",
+              "name": "supabase_url",
+              "value": "https://YOUR-PROJECT-REF.supabase.co",
+              "type": "string"
+            },
+            {
+              "id": "2739583f-fd62-4ef6-a4cb-592ca47be3a1",
+              "name": "telegram_chat_id",
+              "value": "YOUR_TELEGRAM_CHAT_ID",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "ba2c2ab2-15fa-4f5c-b190-12a39d08c3c5",
+      "name": "Config (edit me)",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        240,
+        0
+      ],
+      "notes": "Put your Supabase project URL and your Telegram chat id here."
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $('Config (edit me)').first().json.supabase_url }}/rest/v1/weekly_kpi?select=*&order=week_start.desc&limit=12",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "supabaseApi",
+        "options": {}
+      },
+      "id": "3edc2b7c-bb8c-4028-b554-9a4240de4814",
+      "name": "Get weekly KPI",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        480,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $('Config (edit me)').first().json.supabase_url }}/rest/v1/lane_kpi?select=*&order=week_start.desc&limit=12",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "supabaseApi",
+        "options": {}
+      },
+      "id": "2d093ae6-049e-423c-bada-42797ebe1c92",
+      "name": "Get lane KPI",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        720,
+        0
+      ],
+      "executeOnce": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "jsCode": "// Weekly KPI numbers come from SQL (views weekly_kpi, lane_kpi). This node only compares weeks.\nconst weeks = $('Get weekly KPI').all().map(i => i.json).sort((a, b) => a.week_start.localeCompare(b.week_start));\nconst lanes = $input.all().map(i => i.json);\nif (weeks.length < 2) throw new Error('Need at least 2 weeks of data in weekly_kpi');\nconst cur = weeks[weeks.length - 1], prev = weeks[weeks.length - 2];\nconst n = v => Number(v);\nconst d = (a, b, dec = 1) => +(n(a) - n(b)).toFixed(dec);\n\nconst laneNow = lanes.filter(l => l.week_start === cur.week_start);\nconst lanePrev = Object.fromEntries(lanes.filter(l => l.week_start === prev.week_start).map(l => [l.lane, l]));\nconst laneChanges = laneNow\n  .filter(l => lanePrev[l.lane] && n(l.shipments) >= 3 && n(lanePrev[l.lane].shipments) >= 3)\n  .map(l => ({ lane: l.lane, on_time_pct: n(l.on_time_pct), change_pts: d(l.on_time_pct, lanePrev[l.lane].on_time_pct), shipments: n(l.shipments) }))\n  .sort((a, b) => a.change_pts - b.change_pts);\n\nconst facts = {\n  week_start: cur.week_start,\n  shipments: n(cur.shipments), shipments_change: n(cur.shipments) - n(prev.shipments),\n  on_time_pct: n(cur.on_time_pct), on_time_change_pts: d(cur.on_time_pct, prev.on_time_pct),\n  avg_transit_days: n(cur.avg_transit_days), transit_change_days: d(cur.avg_transit_days, prev.avg_transit_days),\n  cost_per_kg_usd: n(cur.cost_per_kg), cost_per_kg_change_usd: d(cur.cost_per_kg, prev.cost_per_kg, 2),\n  worst_lane: laneChanges[0] || null,                       // biggest drop vs. last week\n  best_lane: laneChanges.length > 1 ? laneChanges[laneChanges.length - 1] : null,   // biggest gain\n  lowest_lane: laneChanges.length ? [...laneChanges].sort((a, b) => a.on_time_pct - b.on_time_pct)[0] : null,   // lowest on-time %\n};\n\nconst sign = v => (v > 0 ? '+' : '') + v;\nlet fallback = `On-time rate was ${facts.on_time_pct}% (${sign(facts.on_time_change_pts)} pts vs. last week) on ${facts.shipments} shipments.`;\nif (facts.worst_lane && facts.worst_lane.change_pts < 0)\n  fallback += ` Biggest drop: ${facts.worst_lane.lane} at ${facts.worst_lane.on_time_pct}% (${sign(facts.worst_lane.change_pts)} pts).`;\n\nconst prompt =\n  'You are a logistics analyst. Write a weekly summary for the operations manager in at most 3 short sentences, plain text, no markdown. ' +\n  'Use ONLY the numbers in this JSON. Do not invent causes, customers or numbers. Mention the on-time rate change, the lane with the biggest drop (worst_lane) if its change is negative, and the lane with the lowest on-time % (lowest_lane).\\n\\n' +\n  JSON.stringify(facts);\n\nreturn [{ json: {\n  facts, fallback_summary: fallback, weeks,\n  llm_body: { model: 'claude-haiku-5-5', max_tokens: 2000, messages: [{ role: 'user', content: prompt }] },\n} }];"
+      },
+      "id": "7488668d-9351-4ea3-a7c1-dfca91745d58",
+      "name": "Build report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "anthropicApi",
+        "options": {},
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "anthropic-version",
+              "value": "2023-06-01"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.llm_body) }}"
+      },
+      "id": "e4be9a38-c81b-4a29-80f4-51e173c87f7c",
+      "name": "Ask Claude",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1200,
+        0
+      ],
+      "onError": "continueRegularOutput",
+      "retryOnFail": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// Build the Telegram message. If the LLM call failed, use the template summary (the report is never empty).\nconst rep = $('Build report').first().json;\nconst f = rep.facts;\nconst resp = $input.first().json;\n// use the text block only if Claude finished; a reply cut off by max_tokens would end mid-sentence\nconst llm = resp.stop_reason === 'max_tokens' ? undefined : ((resp.content || []).find(b => b.type === 'text') || {}).text;\nconst summary = (llm && llm.trim()) || rep.fallback_summary;\nconst esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst sign = v => (v > 0 ? '+' : '') + v;\n\nconst lines = [\n  `<b>Weekly logistics KPI report</b> - week of ${f.week_start}`,\n  '',\n  esc(summary),\n  '',\n  `Shipments: <b>${f.shipments}</b> (${sign(f.shipments_change)})`,\n  `On-time: <b>${f.on_time_pct}%</b> (${sign(f.on_time_change_pts)} pts)`,\n  `Avg transit: <b>${f.avg_transit_days} days</b> (${sign(f.transit_change_days)})`,\n  `Cost per kg: <b>USD ${f.cost_per_kg_usd}</b> (${sign(f.cost_per_kg_change_usd)})`,\n];\nif (f.lowest_lane) lines.push(`Lowest on-time lane: <b>${esc(f.lowest_lane.lane)}</b> ${f.lowest_lane.on_time_pct}% (${sign(f.lowest_lane.change_pts)} pts vs. last week)`);\nif (f.worst_lane && f.worst_lane.change_pts < 0) lines.push(`Biggest drop: <b>${esc(f.worst_lane.lane)}</b> ${f.worst_lane.on_time_pct}% (${sign(f.worst_lane.change_pts)} pts)`);\nif (f.best_lane && f.best_lane.change_pts > 0) lines.push(`Biggest gain: <b>${esc(f.best_lane.lane)}</b> ${f.best_lane.on_time_pct}% (${sign(f.best_lane.change_pts)} pts)`);\nlines.push('', llm ? 'Summary written by Claude from the SQL numbers above.' : 'Summary from template (LLM unavailable).');\n\nconst cfg = { type: 'line',\n  data: { labels: rep.weeks.map(w => w.week_start.slice(5)),\n          datasets: [{ label: 'On-time %', data: rep.weeks.map(w => Number(w.on_time_pct)), borderColor: '#1a73e8', fill: false }] },\n  options: { title: { display: true, text: 'On-time % by week' } } };\nconst chart_url = 'https://quickchart.io/chart?w=700&h=350&c=' + encodeURIComponent(JSON.stringify(cfg));\nreturn [{ json: { text: lines.join('\\n'), chart_url, used_llm: !!llm } }];"
+      },
+      "id": "ccc2df57-fb72-4f83-a72a-9c0de700a81e",
+      "name": "Compose message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1440,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $('Config (edit me)').first().json.telegram_chat_id }}",
+        "text": "={{ $json.text }}",
+        "additionalFields": {
+          "parse_mode": "HTML",
+          "appendAttribution": false
+        }
+      },
+      "id": "75b60c6d-5a8c-4b1c-a96a-b1117453fbe1",
+      "name": "Send report (Telegram)",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1680,
+        -100
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "sendPhoto",
+        "chatId": "={{ $('Config (edit me)').first().json.telegram_chat_id }}",
+        "binaryData": false,
+        "file": "={{ $json.chart_url }}",
+        "additionalFields": {}
+      },
+      "id": "479c473a-d147-4c69-a011-2bac84a2cd5f",
+      "name": "Send chart (Telegram)",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1680,
+        100
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    }
+  ],
+  "connections": {
+    "Every Monday 08:00": {
+      "main": [
+        [
+          {
+            "node": "Config (edit me)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run now (demo)": {
+      "main": [
+        [
+          {
+            "node": "Config (edit me)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config (edit me)": {
+      "main": [
+        [
+          {
+            "node": "Get weekly KPI",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get weekly KPI": {
+      "main": [
+        [
+          {
+            "node": "Get lane KPI",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get lane KPI": {
+      "main": [
+        [
+          {
+            "node": "Build report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build report": {
+      "main": [
+        [
+          {
+            "node": "Ask Claude",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ask Claude": {
+      "main": [
+        [
+          {
+            "node": "Compose message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compose message": {
+      "main": [
+        [
+          {
+            "node": "Send report (Telegram)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Send chart (Telegram)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "active": false
+}
