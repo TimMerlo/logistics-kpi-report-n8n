@@ -61,3 +61,7 @@ Measured from real runs of this workflow (demo data):
 - Alerts when a lane's on-time rate falls below a threshold.
 - A per-customer report.
 - Live tracking data instead of the demo table.
+
+---
+
+Developed by **Teymur Adigozalov** · [GitHub profile](https://github.com/TimMerlo)
