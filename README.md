@@ -4,6 +4,14 @@ An automated weekly report for logistics managers. Every Monday, n8n reads the K
 
 ![Telegram report](docs/telegram_report.png)
 
+## Demo video (1:24)
+
+https://github.com/user-attachments/assets/94f0bbaa-b7fd-49cb-982d-4653df68714e
+
+Every week, SQL views in Supabase calculate the KPIs,
+and Claude writes a short summary for Telegram.
+Automation developed by Teymur Adigozalov. Fake data, AI voice.
+
 ## The problem
 
 Managers in a freight or cargo team often build the weekly shipment report by hand: export data, calculate on-time rates and averages, compare with last week, and write a summary. The work is repetitive, easy to forget, and the numbers can differ from person to person.
