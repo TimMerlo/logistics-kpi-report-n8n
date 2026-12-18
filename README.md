@@ -6,7 +6,7 @@ An automated weekly report for logistics managers. Every Monday, n8n reads the K
 
 ## Demo video (1:24)
 
-https://github.com/user-attachments/assets/94f0bbaa-b7fd-49cb-982d-4653df68714e
+https://github.com/user-attachments/assets/18112a60-161a-4337-b3a3-51b50e1d51ae
 
 Every week, SQL views in Supabase calculate the KPIs,
 and Claude writes a short summary for Telegram.
